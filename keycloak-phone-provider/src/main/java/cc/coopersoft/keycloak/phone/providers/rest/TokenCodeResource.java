@@ -6,7 +6,9 @@ import cc.coopersoft.keycloak.phone.providers.exception.PhoneNumberInvalidExcept
 import cc.coopersoft.keycloak.phone.providers.spi.PhoneProvider;
 import org.jboss.logging.Logger;
 import org.jboss.resteasy.annotations.cache.NoCache;
+import cc.coopersoft.keycloak.phone.authentication.forms.RegistrationPhoneVerificationCode;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
 import org.keycloak.services.validation.Validation;
 
 import jakarta.validation.constraints.NotBlank;
@@ -47,6 +49,11 @@ public class TokenCodeResource {
     if (!phoneProvider.allowsDestination(phoneNumber)) {
       throw new BadRequestException("Phone number is not supported");
     }
+    // A registration code is texted to any number, so it is sent only where someone can register with one:
+    // the realm allows registration and its registration form has the phone step.
+    if (TokenCodeType.REGISTRATION.equals(tokenCodeType) && !registersByPhone(session.getContext().getRealm())) {
+      throw new NotFoundException();
+    }
 
     // Sign-in, reset and OTP codes are texted only to a number some user holds. A number nobody
     // holds goes through the same checks and limits without the text, so the answer (status,
@@ -61,5 +68,16 @@ public class TokenCodeResource {
     String response = String.format("{\"expires_in\":%s}", tokenExpiresIn);
 
     return Response.ok(response, APPLICATION_JSON_TYPE).build();
+  }
+
+  static boolean registersByPhone(RealmModel realm) {
+    return realm.isRegistrationAllowed() && realm.getRegistrationFlow() != null
+        && uses(realm, realm.getRegistrationFlow().getId(), RegistrationPhoneVerificationCode.PROVIDER_ID);
+  }
+
+  /** True when the flow, or a subflow of it, has an execution of {@code authenticator} that is not disabled. */
+  private static boolean uses(RealmModel realm, String flowId, String authenticator) {
+    return realm.getAuthenticationExecutionsStream(flowId).anyMatch(e -> !e.isDisabled()
+        && (e.isAuthenticatorFlow() ? uses(realm, e.getFlowId(), authenticator) : authenticator.equals(e.getAuthenticator())));
   }
 }
