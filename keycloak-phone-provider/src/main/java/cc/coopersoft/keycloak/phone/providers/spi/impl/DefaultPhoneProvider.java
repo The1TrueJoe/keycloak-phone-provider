@@ -35,6 +35,7 @@ public class DefaultPhoneProvider implements PhoneProvider {
     private final int tokenExpiresIn;
     private final int targetHourMaximum;
     private final int sourceHourMaximum;
+    private final int realmDayMaximum;
 
     private final Scope config;
 
@@ -62,6 +63,7 @@ public class DefaultPhoneProvider implements PhoneProvider {
         this.tokenExpiresIn = config.getInt("tokenExpiresIn", 60);
         this.targetHourMaximum = config.getInt("targetHourMaximum", 3);
         this.sourceHourMaximum = config.getInt("sourceHourMaximum", 10);
+        this.realmDayMaximum = config.getInt("realmDayMaximum", 0);
     }
 
     @Override
@@ -190,8 +192,9 @@ public class DefaultPhoneProvider implements PhoneProvider {
             return (int) (ongoing.getExpiresAt().getTime() - Instant.now().toEpochMilli()) / 1000;
         }
 
-        if (getTokenCodeService().isAbusing(phoneNumber, type, sourceAddr, sourceHourMaximum, targetHourMaximum)) {
-            throw new ForbiddenException("You requested the maximum number of messages the last hour");
+        if (getTokenCodeService().isAbusing(phoneNumber, type, sourceAddr, sourceHourMaximum, targetHourMaximum,
+                realmDayMaximum)) {
+            throw new ForbiddenException("You requested the maximum number of messages; try again later");
         }
 
         TokenCodeRepresentation token = TokenCodeRepresentation.forPhoneNumber(phoneNumber);
@@ -203,10 +206,12 @@ public class DefaultPhoneProvider implements PhoneProvider {
             return tokenExpiresIn;
         }
 
+        // Stored (and written) before it is texted: a code that cannot be kept, or a request that cannot
+        // commit, sends nothing, rather than a text whose code no one can enter.
+        getTokenCodeService().persistCode(token, type, tokenExpiresIn);
         try {
             session.getProvider(MessageSenderService.class, service).sendSmsMessage(type, phoneNumber, token.getCode(),
                     tokenExpiresIn, kind);
-            getTokenCodeService().persistCode(token, type, tokenExpiresIn);
 
             logger.debug(String.format("Sent %s code to %s over %s", type.label, phoneNumber, service));
 

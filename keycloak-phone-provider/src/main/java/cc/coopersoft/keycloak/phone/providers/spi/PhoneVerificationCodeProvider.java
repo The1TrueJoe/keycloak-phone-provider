@@ -9,7 +9,12 @@ public interface PhoneVerificationCodeProvider extends Provider {
 
     TokenCodeRepresentation ongoingProcess(String phoneNumber, TokenCodeType tokenCodeType);
 
-    boolean isAbusing(String phoneNumber, TokenCodeType tokenCodeType,String sourceAddr ,int sourceHourMaximum,int targetHourMaximum);
+    /**
+     * Claims one send to {@code phoneNumber}, from {@code sourceAddr} and in this realm today, and answers true
+     * when any is used up. A maximum of zero or less is no limit.
+     */
+    boolean isAbusing(String phoneNumber, TokenCodeType tokenCodeType, String sourceAddr, int sourceHourMaximum,
+                      int targetHourMaximum, int realmDayMaximum);
 
     void persistCode(TokenCodeRepresentation tokenCode, TokenCodeType tokenCodeType, int tokenExpiresIn);
 

@@ -85,22 +85,43 @@ public class DefaultPhoneVerificationCodeProvider implements PhoneVerificationCo
     }
 
     /**
-     * Claims one of this hour's sends to {@code phoneNumber} and from {@code sourceAddr}, every code type
-     * counted together, and answers true when either is used up. Each claim is a {@code putIfAbsent} in the
-     * single-use store, so parallel requests can't all read a count of zero and all send.
-     * ponytail: a clock-hour window, so up to twice the maximum across an hour boundary.
+     * Claims one of this hour's sends to {@code phoneNumber} and from {@code sourceAddr}, and one of today's in the
+     * realm, every code type counted together, and answers true when any is used up. Each claim is a
+     * {@code putIfAbsent} in the single-use store, so parallel requests can't all read a count of zero and all send.
+     * An IPv6 source counts by its /64, the block one subscriber is given, so walking through it gains nothing.
+     * ponytail: clock-hour and UTC-day windows, so up to twice a maximum across a boundary.
      */
     @Override
-    public boolean isAbusing(String phoneNumber, TokenCodeType tokenCodeType,
-                             String sourceAddr, int sourceHourMaximum, int targetHourMaximum) {
-        String hour = getRealm().getId() + ":" + System.currentTimeMillis() / TimeUnit.HOURS.toMillis(1);
+    public boolean isAbusing(String phoneNumber, TokenCodeType tokenCodeType, String sourceAddr,
+                             int sourceHourMaximum, int targetHourMaximum, int realmDayMaximum) {
+        long now = System.currentTimeMillis();
+        String hour = getRealm().getId() + ":" + now / TimeUnit.HOURS.toMillis(1);
+        String day = getRealm().getId() + ":" + now / TimeUnit.DAYS.toMillis(1);
         return (targetHourMaximum > 0 && !claim("phone.to:" + phoneNumber + ":" + hour, targetHourMaximum))
-                || (sourceHourMaximum > 0 && !claim("phone.from:" + sourceAddr + ":" + hour, sourceHourMaximum));
+                || (sourceHourMaximum > 0 && !claim("phone.from:" + sourceBlock(sourceAddr) + ":" + hour, sourceHourMaximum))
+                || (realmDayMaximum > 0 && !claim("phone.realm:" + day, realmDayMaximum, TimeUnit.DAYS.toSeconds(1)));
+    }
+
+    /** An IPv6 address's /64, as {@code 2001:db8:1:2::/64}; any other address as it is. */
+    static String sourceBlock(String address) {
+        if (address == null || address.indexOf(':') < 0) return address;
+        try {
+            byte[] bytes = java.net.InetAddress.getByName(address).getAddress();
+            if (bytes.length != 16) return address;
+            java.util.Arrays.fill(bytes, 8, 16, (byte) 0);
+            return java.net.InetAddress.getByAddress(bytes).getHostAddress() + "/64";
+        } catch (java.net.UnknownHostException e) {
+            return address;
+        }
     }
 
     private boolean claim(String key, int maximum) {
+        return claim(key, maximum, TimeUnit.HOURS.toSeconds(1));
+    }
+
+    private boolean claim(String key, int maximum, long lifespanSeconds) {
         for (int i = 0; i < maximum; i++) {
-            if (session.singleUseObjects().putIfAbsent(key + ":" + i, TimeUnit.HOURS.toSeconds(1))) return true;
+            if (session.singleUseObjects().putIfAbsent(key + ":" + i, lifespanSeconds)) return true;
         }
         return false;
     }
@@ -126,6 +147,9 @@ public class DefaultPhoneVerificationCodeProvider implements PhoneVerificationCo
         }
 
         getEntityManager().persist(entity);
+        // Written now, with whatever else this request has made (the account the code is for), so a row the
+        // database refuses fails here, before the code is texted, not at commit after it.
+        getEntityManager().flush();
     }
 
     @Override

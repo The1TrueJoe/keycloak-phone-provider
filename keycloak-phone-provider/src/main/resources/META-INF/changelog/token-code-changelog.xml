@@ -57,4 +57,13 @@
             newDataType="VARCHAR(255)"
             tableName="PHONE_MESSAGE_TOKEN_CODE"/>
   </changeSet>
+
+  <!-- HOST holds the client's address, which for IPv6 is longer than 21 characters: the insert failed at
+       commit, after the code was texted, and the whole request rolled back (the code and any account it made). -->
+  <changeSet author="telaak" id="token-code-6.4">
+    <modifyDataType
+            columnName="HOST"
+            newDataType="VARCHAR(255)"
+            tableName="PHONE_MESSAGE_TOKEN_CODE"/>
+  </changeSet>
 </databaseChangeLog>
